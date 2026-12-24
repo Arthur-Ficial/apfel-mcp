@@ -39,6 +39,8 @@ from urllib.parse import parse_qs, unquote, urlparse
 import httpx
 from bs4 import BeautifulSoup
 
+from apfel_mcp.common.budget import truncate_to
+
 # httpx's default verify=True fails on macOS + Python 3.14 + Homebrew
 # OpenSSL. See common/fetch.py for the full explanation. Same fix here.
 _DEFAULT_SSL_CONTEXT = ssl.create_default_context()
@@ -236,7 +238,7 @@ def _parse_row(row: dict[str, Any]) -> ResultRow:
 def _format_results(query: str, rows: list[ResultRow]) -> str:
     """Render the formatted_text block. Empty rows list gets a friendly message."""
     if not rows:
-        return f"No results for: {query}"
+        return truncate_to(f"No results for: {query}", HARD_CAP_CHARS)[0]
 
     lines = [f"Search: {query}", ""]
     for idx, row in enumerate(rows, start=1):

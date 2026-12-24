@@ -13,7 +13,9 @@ import io
 import json
 from unittest.mock import patch
 
-from apfel_mcp.common.search import ResultRow, SearchError, SearchResult
+import pytest
+
+from apfel_mcp.common.search import HARD_CAP_CHARS, ResultRow, SearchError, SearchResult
 from apfel_mcp.ddg_search_server import SERVER_NAME, TOOLS, _handle_tool_call, main
 
 
@@ -201,3 +203,32 @@ def test_server_stdio_round_trip_initialize_then_search(monkeypatch):
     call = responses[2]["result"]
     assert call["isError"] is False
     assert "Search: apfel" in call["content"][0]["text"]
+
+
+@pytest.mark.parametrize("failure", [SearchError, RuntimeError])
+def test_long_search_errors_respect_hard_cap_over_stdio(monkeypatch, failure):
+    detail = "search provider error: " + "é" * (HARD_CAP_CHARS + 200)
+    def fail(query, max_results):
+        raise RuntimeError(detail)
+
+    if failure is SearchError:
+        # Exercise the real search wrapper's error translation; no provider call.
+        monkeypatch.setattr("apfel_mcp.common.search._ddgs_text", fail)
+    else:
+        monkeypatch.setattr("apfel_mcp.ddg_search_server.search", fail)
+
+    request = {
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "search", "arguments": {"query": "long diagnostic"}},
+    }
+    stdout = io.StringIO()
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(request) + "\n"))
+    monkeypatch.setattr("sys.stdout", stdout)
+    main()
+
+    result = json.loads(stdout.getvalue())["result"]
+    message = result["content"][0]["text"]
+    assert result["isError"] is True
+    assert "search provider error" in message
+    assert len(message) <= HARD_CAP_CHARS
+    assert "[... truncated at " in message

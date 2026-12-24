@@ -25,9 +25,11 @@ from typing import Any
 
 from apfel_mcp import __version__
 from apfel_mcp.common.arg_tolerance import extract_int, extract_string
+from apfel_mcp.common.budget import truncate_to
 from apfel_mcp.common.mcp_protocol import ToolResult, run_server
 from apfel_mcp.common.search import (
     DEFAULT_MAX_RESULTS,
+    HARD_CAP_CHARS,
     SearchError,
     search,
 )
@@ -107,12 +109,10 @@ def _handle_tool_call(name: str, args: dict[str, Any]) -> ToolResult:
     try:
         result = search(query, max_results=max_results)
     except SearchError as exc:
-        return ToolResult(text=str(exc), is_error=True)
+        return ToolResult(text=truncate_to(str(exc), HARD_CAP_CHARS)[0], is_error=True)
     except Exception as exc:
-        return ToolResult(
-            text=f"unexpected error in ddg-search: {type(exc).__name__}: {exc}",
-            is_error=True,
-        )
+        message = f"unexpected error in ddg-search: {type(exc).__name__}: {exc}"
+        return ToolResult(text=truncate_to(message, HARD_CAP_CHARS)[0], is_error=True)
 
     return ToolResult(text=result.formatted_text, is_error=False)
 
