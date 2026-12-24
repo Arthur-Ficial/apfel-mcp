@@ -178,6 +178,18 @@ def test_empty_results_returns_friendly_message():
     assert "nonexistent query xyzzy" in result.formatted_text
 
 
+def test_empty_results_respect_hard_cap_for_long_query():
+    query = "é" * (HARD_CAP_CHARS + 200)
+    with patch("apfel_mcp.common.search._ddgs_text", return_value=[]) as mock_text:
+        result = search(query)
+    mock_text.assert_called_once_with(query, 5)
+    assert not result.results
+    assert result.query == query
+    assert result.formatted_text.startswith("No results for: é")
+    assert len(result.formatted_text) <= HARD_CAP_CHARS
+    assert "[... truncated at " in result.formatted_text
+
+
 # --- Error handling ---
 
 def test_ddgs_exception_becomes_search_error():
