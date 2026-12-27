@@ -34,7 +34,7 @@ import ssl
 import time
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 from bs4 import BeautifulSoup
@@ -139,7 +139,8 @@ def _unwrap_ddg_url(href: str) -> str:
     if parsed.path.endswith("/l/") and parsed.query:
         qs = parse_qs(parsed.query)
         if qs.get("uddg"):
-            return unquote(qs["uddg"][0])
+            # parse_qs already decoded the wrapper; preserve escapes in the target URL.
+            return qs["uddg"][0]
     return href
 
 
