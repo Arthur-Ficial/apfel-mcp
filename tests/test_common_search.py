@@ -19,8 +19,11 @@ from __future__ import annotations
 
 import time
 from unittest.mock import patch
+from urllib.parse import urlencode
 
+import httpx
 import pytest
+import respx
 
 from apfel_mcp.common.search import (
     CACHE_TTL_SECONDS,
@@ -93,6 +96,20 @@ def test_search_returns_SearchResult_with_query_and_results():
     assert result.query == "test query"
     assert len(result.results) == 3
     assert result.from_cache is False
+
+
+@respx.mock
+def test_search_preserves_percent_encoded_destination_url():
+    target = "https://example.com/artists/AC%2FDC?title=Rock%26Roll"
+    href = "//duckduckgo.com/l/?" + urlencode({"uddg": target})
+    html = f'<div class="result"><a class="result__a" href="{href}">Music</a></div>'
+    respx.post("https://html.duckduckgo.com/html/").mock(
+        return_value=httpx.Response(200, text=html)
+    )
+
+    result = search("music")
+
+    assert result.results[0].url == target
 
 
 def test_formatted_text_contains_each_result_block():
