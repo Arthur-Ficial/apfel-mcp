@@ -11,8 +11,6 @@ to the model so it can account for the missing content in its answer.
 from __future__ import annotations
 
 _SUFFIX_TEMPLATE = "\n\n[... truncated at {n} chars]"
-# Reserve worst-case suffix length (7-digit cap covers hard_caps up to 9,999,999).
-_SUFFIX_RESERVE = len(_SUFFIX_TEMPLATE.format(n=9_999_999))
 
 
 def truncate_to(text: str, hard_cap: int) -> tuple[str, bool]:
@@ -38,10 +36,9 @@ def truncate_to(text: str, hard_cap: int) -> tuple[str, bool]:
     if len(text) <= hard_cap:
         return text, False
 
-    # Reserve room for the worst-case suffix. If the hard_cap is so small that
-    # we cannot even fit the suffix, fall back to a plain truncation with no
-    # suffix at all (rare edge case, typically a caller mistake).
-    body_budget = hard_cap - _SUFFIX_RESERVE
+    # The body cannot have more digits in its length than the cap.
+    suffix_budget = len(_SUFFIX_TEMPLATE.format(n=hard_cap))
+    body_budget = hard_cap - suffix_budget
     if body_budget <= 0:
         return text[:hard_cap], True
 
