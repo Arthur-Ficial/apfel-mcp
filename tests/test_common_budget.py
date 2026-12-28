@@ -36,6 +36,16 @@ def test_text_over_cap_is_truncated_and_suffixed():
     assert "truncated" in out.lower(), "suffix must mention truncation"
 
 
+def test_truncation_with_eight_digit_body_length() -> None:
+    cap = 10_000_100
+    text = "x" * (cap + 1)
+    result, truncated = truncate_to(text, cap)
+    assert truncated
+    assert len(result) <= cap
+    body, suffix = result.split("\n\n")
+    assert suffix == f"[... truncated at {len(body)} chars]"
+
+
 def test_empty_text_passes_through():
     """Empty input is a valid case, returns empty, was_truncated=False."""
     out, was_truncated = truncate_to("", hard_cap=100)
