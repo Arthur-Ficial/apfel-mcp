@@ -60,6 +60,25 @@ def test_conversion_aliases_do_not_silently_fall_back_to_now_or_local():
     assert result.text == "2026-01-01T08:15:00+09:00 [Asia/Tokyo]"
 
 
+@pytest.mark.parametrize(
+    "args",
+    [{"when": "2025-12-31T23:15Z"}, {"from": "2026-01-01T00:15:00+01:00"}],
+)
+def test_timestamp_needs_an_explicit_destination(args):
+    result = _handle_tool_call("datetime", args)
+    assert result.is_error
+    assert "timezone" in result.text
+    assert "[local]" not in result.text
+    assert len(result.text) <= HARD_CAP
+
+
+def test_timestamp_can_request_local_explicitly():
+    stamp = "2025-12-31T23:15:00+00:00"
+    result = _handle_tool_call("datetime", {"when": stamp, "timezone": "local"})
+    assert not result.is_error
+    assert result.text == f"{datetime.fromisoformat(stamp).astimezone().isoformat()} [local]"
+
+
 def test_tomorrow_on_a_25_hour_day():
     # In New York the day of the fall transition lasts 25 hours.
     now = datetime(2024, 11, 3, 4, 30, tzinfo=timezone.utc)
@@ -92,14 +111,16 @@ def test_invalid_inputs_return_bounded_tool_errors(args):
 
 
 def test_stdio_lists_one_tool_and_recovers_after_an_error(monkeypatch):
-    def call(when):
-        return {"name": "datetime", "arguments": {"when": when, "timezone": "UTC"}}
+    stamp = "2025-12-31T23:15Z"
+
+    def call(**args):
+        return {"name": "datetime", "arguments": args}
 
     messages = [
         ("initialize", {}),
         ("tools/list", {}),
-        ("tools/call", call("bad date")),
-        ("tools/call", call("2025-01-01T00:15:00+05:00")),
+        ("tools/call", call(when=stamp)),
+        ("tools/call", call(when=stamp, timezone="Asia/Tokyo")),
     ]
     lines = [
         json.dumps({"jsonrpc": "2.0", "id": i, "method": method, "params": params})
@@ -115,5 +136,6 @@ def test_stdio_lists_one_tool_and_recovers_after_an_error(monkeypatch):
     assert info["serverInfo"]["name"] == "apfel-mcp-datetime"
     assert [t["name"] for t in listing["tools"]] == ["datetime"]
     assert error["isError"]
+    assert "timezone" in error["content"][0]["text"]
     assert not ok["isError"]
-    assert ok["content"][0]["text"] == "2024-12-31T19:15:00+00:00 [UTC]"
+    assert ok["content"][0]["text"] == "2026-01-01T08:15:00+09:00 [Asia/Tokyo]"
