@@ -16,8 +16,8 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "datetime",
         "description": (
-            "Get the current time, a calendar date or an instant in another timezone. "
-            "Offline, local by default. No free-form dates or timestamps without offsets. "
+            "Get the current time or date (local by default). To convert a timestamp, "
+            "pass both when and timezone, e.g. when='2025-12-31T23:15Z', timezone='Asia/Tokyo'. "
             f"Output capped at {HARD_CAP} characters."
         ),
         "inputSchema": {
@@ -32,7 +32,7 @@ TOOLS: list[dict[str, Any]] = [
                 },
                 "timezone": {
                     "type": "string",
-                    "description": "Target IANA zone, e.g. Asia/Tokyo, UTC, or local (default).",
+                    "description": "Required for timestamps. Target IANA zone, UTC, or local.",
                 },
             },
         },
@@ -43,11 +43,11 @@ _WHEN = ("when", "time", "date", "timestamp", "datetime", "from")
 _ZONE = ("timezone", "time_zone", "tz", "zone", "to", "target_tz", "target_timezone")
 
 
-def _argument(args: dict[str, Any], keys: tuple[str, ...], default: str) -> str:
+def _argument(args: dict[str, Any], keys: tuple[str, ...]) -> str | None:
     # extract_string's fallback would otherwise use the timezone as the timestamp.
     supplied = {key: args[key] for key in keys if key in args}
     if not supplied:
-        return default
+        return None
     if len(supplied) > 1:
         raise ValueError(f"Pass just one value for '{keys[0]}'.")
     value = extract_string(supplied, keys)
@@ -62,8 +62,8 @@ def _handle_tool_call(name: str, args: dict[str, Any]) -> ToolResult:
             raise ValueError("Unknown tool. Use datetime.")
         if not isinstance(args, dict) or any(k not in _WHEN + _ZONE for k in args):
             raise ValueError("Use 'when' for the date or time and 'timezone' for the target zone.")
-        when = _argument(args, _WHEN, "now")
-        zone = _argument(args, _ZONE, "local")
+        when = _argument(args, _WHEN) or "now"
+        zone = _argument(args, _ZONE)
         text = format_datetime(when, zone)
     except ValueError as exc:
         return ToolResult(text=truncate_to(str(exc), HARD_CAP)[0], is_error=True)
