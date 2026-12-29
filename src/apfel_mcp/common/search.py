@@ -169,15 +169,6 @@ def _ddgs_text(query: str, max_results: int) -> list[dict[str, Any]]:
     response.raise_for_status()
     html = response.text
 
-    # Bot-challenge heuristic: the endpoint serves an interstitial if
-    # it thinks we're a bot. Raise so `search()` can format a friendly
-    # error.
-    lower = html.lower()
-    if "anomaly" in lower or "unusual traffic" in lower:
-        raise RuntimeError(
-            "DuckDuckGoSearchException: Ratelimit / bot challenge detected"
-        )
-
     soup = BeautifulSoup(html, "html.parser")
     results: list[dict[str, Any]] = []
     for result_div in soup.select(".result"):
@@ -194,6 +185,15 @@ def _ddgs_text(query: str, max_results: int) -> list[dict[str, Any]]:
         if not title or not href:
             continue
         results.append({"title": title, "href": href, "body": body})
+
+    # The query, titles and snippets can themselves contain these terms.
+    # Only use the interstitial heuristic when no usable results were parsed.
+    if not results:
+        lower = html.lower()
+        if "anomaly" in lower or "unusual traffic" in lower:
+            raise RuntimeError(
+                "DuckDuckGoSearchException: Ratelimit / bot challenge detected"
+            )
 
     return results
 
