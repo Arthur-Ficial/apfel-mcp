@@ -15,26 +15,32 @@ _TIMESTAMP = re.compile(
 )
 
 
-def format_datetime(when: str, zone: str, *, now: datetime | None = None) -> str:
-    """Return a day or an instant in the requested zone. 'local' uses the system zone."""
-    try:
-        target = None if zone == "local" else ZoneInfo(zone)
-    except (ZoneInfoNotFoundError, ValueError, OSError) as exc:
-        raise ValueError("Use an installed IANA timezone such as Europe/Paris or UTC.") from exc
-
+def format_datetime(when: str, zone: str | None, *, now: datetime | None = None) -> str:
+    """Default clock queries to local time. Timestamp conversions require a destination."""
     key = when.lower()
     if key in _DAYS or key == "now":
+        if zone is None:
+            zone = "local"
         instant = now if now is not None else datetime.now(timezone.utc)
     elif _TIMESTAMP.fullmatch(when):
         try:
             instant = datetime.fromisoformat(when.replace("Z", "+00:00"))
         except ValueError as exc:
             raise ValueError("Invalid calendar date, clock time or UTC offset.") from exc
+        if zone is None:
+            raise ValueError(
+                "Missing 'timezone'. Retry with the requested IANA zone or 'local' for local time."
+            )
     else:
         raise ValueError(
             "Use now, today, yesterday, tomorrow or an ISO timestamp with an offset, "
             "such as 2025-01-02T15:00Z."
         )
+
+    try:
+        target = None if zone == "local" else ZoneInfo(zone)
+    except (ZoneInfoNotFoundError, ValueError, OSError) as exc:
+        raise ValueError("Use an installed IANA timezone such as Europe/Paris or UTC.") from exc
 
     try:
         converted = instant.astimezone(target)
