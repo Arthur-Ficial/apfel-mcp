@@ -5,7 +5,7 @@
 [![Website](https://img.shields.io/badge/web-apfel--mcp.franzai.com-16A34A)](https://apfel-mcp.franzai.com)
 [![#agentswelcome](https://img.shields.io/badge/%23agentswelcome-PRs%20welcome-0066cc?style=for-the-badge&labelColor=0d1117&logo=probot&logoColor=white)](#contributing-new-mcps)
 
-**apfel runs Apple's on-device model - it cannot reach the internet or read your files on its own.** apfel-mcp is four small tools that add exactly those abilities, and nothing else. Each returns a result already trimmed to fit apfel's tiny **4096-token** context window (not truncated after the fact).
+**apfel runs Apple's on-device model.** These small tools let it look things up on the web, read a local file, and check the clock. Each limits the text it returns to fit apfel's **4096-token** context window.
 
 They are [MCP](https://modelcontextprotocol.io) servers: you attach one to apfel with `--mcp`, and the model calls it when it needs to.
 
@@ -17,15 +17,17 @@ They are [MCP](https://modelcontextprotocol.io) servers: you attach one to apfel
 | Search the web | `apfel-mcp-ddg-search` | a search query | experimental (DuckDuckGo scrape) |
 | Ask a question that needs the web | `apfel-mcp-search-and-fetch` | a question | searches **and** reads, in one call - start here |
 | Read a local text file | `apfel-mcp-fs` | a file path | read-only, no writing/deleting |
+| Check today's date or convert a time | `apfel-mcp-datetime` | optional time and target zone | offline, uses the host clock |
 
 Not sure? Use **`apfel-mcp-search-and-fetch`** - it covers most "look something up on the web and answer" needs in a single, token-cheap tool call.
 
-## The four MCPs, in detail
+## The MCPs in detail
 
 - **`apfel-mcp-url-fetch`** — fetch a web page, extract the main article body via Readability, return clean markdown. Default ~4000 chars, hard cap 6000 chars (~1500 tokens). SSRF guards: `http`/`https` only, private-network blocklist, 10-second timeout, 2 MB download cap.
 - **`apfel-mcp-ddg-search`** — DuckDuckGo web search, no API key required. Returns top 5 results in ~300 tokens. **Experimental, unofficial, scraping-based** — DuckDuckGo does not provide a public search API, so this uses their HTML endpoint. Expect occasional breakage. See [ddg-search caveats](#ddg-search-caveats).
 - **`apfel-mcp-search-and-fetch`** — compound tool: search then fetch the top N results in a single tool call. Saves ~500 tokens of tool-call schema and conversation overhead versus calling search + fetch separately. Hard cap 5000 chars (~1250 tokens).
 - **`apfel-mcp-fs`** — read a bounded slice of a local text file. **Read-only**: it cannot write, move, or delete anything. Path allowlist via `APFEL_MCP_FS_ROOTS` (defaults to the working directory); paths outside the roots and binary files are refused. Default ~4000 chars, hard cap 6000 chars. See [fs caveats](#fs-caveats).
+- **`apfel-mcp-datetime`** — check the [date and time](#date-and-time) in a timezone or convert a timestamp with an explicit offset. One plain-text answer of at most 256 characters.
 
 ## Why a separate repo
 
@@ -39,7 +41,7 @@ apfel itself ships `mcp/calculator/` and `mcp/http-test-server/` as **test fixtu
 brew install Arthur-Ficial/tap/apfel-mcp
 ```
 
-Installs four binaries to `/opt/homebrew/bin/`:
+The 0.2.1 formula installs four binaries. For `apfel-mcp-datetime`, use the source install below until the next release.
 
 ```
 apfel-mcp-url-fetch
@@ -94,6 +96,22 @@ apfel --mcp $(which apfel-mcp-url-fetch) \
 ```
 
 The `sliding-window` strategy is recommended because these tools return a lot of text relative to apfel's 4096-token context — a long session without windowing will overflow.
+
+## Date and time
+
+```bash
+apfel --mcp $(which apfel-mcp-datetime) "What day is it in Tokyo?"
+apfel --mcp $(which apfel-mcp-datetime) "Convert 2025-12-31T23:15Z to Asia/Tokyo."
+```
+
+The `datetime` tool reads the host clock in the host's local timezone by default. Both arguments are optional.
+
+- `when` accepts `now`, `today`, `yesterday`, `tomorrow`, or a timestamp such as `2025-12-31T23:15Z`. Calendar days are relative to the target zone.
+- `timezone` accepts `local` or an installed IANA name such as `Asia/Tokyo` or `UTC`. Python uses the system timezone database or the `tzdata` package, which installs automatically on Windows.
+
+For example, `datetime(when="2025-12-31T23:15Z", timezone="Asia/Tokyo")` returns `2026-01-01T08:15:00+09:00 [Asia/Tokyo]`.
+
+Use `YYYY-MM-DDTHH:MM` with optional seconds and a required `Z` or `±HH:MM` offset. The offset distinguishes the two occurrences of a repeated hour when clocks go back. Free-form phrases such as "next Friday" and fractional seconds are unsupported.
 
 ## ddg-search caveats
 
@@ -163,7 +181,6 @@ These don't exist yet. All welcome as issues or PRs. Each one should land with t
 | `apfel-mcp-sqlite-query` | Read-only SQL query against a local SQLite file, result count capped | Ask apfel questions about local data without uploading it anywhere |
 | `apfel-mcp-git` | Recent commits, file blame, branch info, read-only | Let apfel explain your repo history from the command line |
 | `apfel-mcp-man` | Fetch a section of a man page or built-in help text | Turn `man ls` into a conversation |
-| `apfel-mcp-datetime` | Current date, timezone conversion, relative date parsing | Fix the "3B model doesn't know today's date" problem |
 | `apfel-mcp-shell` | Allowlisted read-only shell commands (`df`, `uname`, `uptime`, `ps`) | Let apfel diagnose the machine it runs on |
 | `apfel-mcp-clipboard` | Read the current macOS pasteboard (with an always-on privacy warning) | "Summarize what I just copied" |
 | `apfel-mcp-screenshot-ocr` | Capture a region of screen and OCR it via Apple Vision | Bridge what's on-screen into the chat |

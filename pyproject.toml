@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "apfel-mcp"
 version = "0.2.1"
-description = "Token-budget-optimized MCP servers for apfel (url-fetch + ddg-search + search-and-fetch + fs)"
+description = "Token-budget-optimized MCP servers for apfel (url-fetch + ddg-search + search-and-fetch + fs + datetime)"
 readme = "README.md"
 license = { text = "MIT" }
 authors = [
@@ -30,6 +30,8 @@ dependencies = [
     "lxml_html_clean>=0.4",
     "beautifulsoup4>=4.12",
     "markdownify>=0.13",
+    # Windows does not ship the IANA timezone database used by zoneinfo.
+    "tzdata; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]
@@ -44,6 +46,7 @@ apfel-mcp-url-fetch = "apfel_mcp.url_fetch_server:main"
 apfel-mcp-ddg-search = "apfel_mcp.ddg_search_server:main"
 apfel-mcp-search-and-fetch = "apfel_mcp.search_and_fetch_server:main"
 apfel-mcp-fs = "apfel_mcp.fs_server:main"
+apfel-mcp-datetime = "apfel_mcp.datetime_server:main"
 
 [project.urls]
 Homepage = "https://github.com/Arthur-Ficial/apfel-mcp"
