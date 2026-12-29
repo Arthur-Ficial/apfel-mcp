@@ -210,3 +210,25 @@ def test_malformed_json_line_does_not_crash_server():
     response = json.loads(lines[-1])
     assert response["id"] == 9
     assert response["result"] == {}
+
+
+def test_bad_tool_call_shapes_do_not_interrupt_following_requests():
+    """Return invalid params without calling the handler or dropping the next ping."""
+    malformed = [
+        ["not", "an object"],
+        {"name": ["search"]},
+        {"name": "search", "arguments": []},
+        {"name": "search", "arguments": "wrong"},
+    ]
+    requests = [
+        {"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": params}
+        for i, params in enumerate(malformed)
+    ]
+    requests.append({"jsonrpc": "2.0", "id": 4, "method": "ping"})
+    calls = []
+    responses = _run(requests, [{"name": "search"}], lambda *args: calls.append(args))
+
+    assert not calls
+    assert [r["id"] for r in responses] == list(range(5))
+    assert [r["error"]["code"] for r in responses[:-1]] == [-32602] * 4
+    assert responses[-1]["result"] == {}
