@@ -99,12 +99,23 @@ def extract_int(
     also falls back to `default` - a zero count is never what the
     model meant.
     """
+    value, _ = extract_int_with_key(args, primary_keys, default, exclude_keys)
+    return value
+
+
+def extract_int_with_key(
+    args: dict[str, Any],
+    primary_keys: tuple[str, ...],
+    default: int,
+    exclude_keys: tuple[str, ...] = (),
+) -> tuple[int, str | None]:
+    """Like extract_int, but also report the key consumed (None for the default)."""
     excluded = frozenset(exclude_keys)
     for key in primary_keys:
         if key in args:
             parsed = _coerce_int(args[key])
             if parsed is not None and parsed > 0:
-                return parsed
+                return parsed, key
 
     for key in COUNT_KEYS:
         if key in primary_keys or key in excluded:
@@ -112,9 +123,9 @@ def extract_int(
         if key in args:
             parsed = _coerce_int(args[key])
             if parsed is not None and parsed > 0:
-                return parsed
+                return parsed, key
 
-    return default
+    return default, None
 
 
 def _coerce_int(value: Any) -> int | None:

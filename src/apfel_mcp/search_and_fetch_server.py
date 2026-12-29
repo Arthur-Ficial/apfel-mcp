@@ -23,7 +23,7 @@ from __future__ import annotations
 from typing import Any
 
 from apfel_mcp import __version__
-from apfel_mcp.common.arg_tolerance import extract_int, extract_string
+from apfel_mcp.common.arg_tolerance import extract_int, extract_int_with_key, extract_string
 from apfel_mcp.common.budget import truncate_to
 from apfel_mcp.common.fetch import FetchError, fetch_and_extract
 from apfel_mcp.common.mcp_protocol import ToolResult, run_server
@@ -223,7 +223,7 @@ def _handle_tool_call(name: str, args: dict[str, Any]) -> ToolResult:
             is_error=True,
         )
 
-    n_results = extract_int(
+    n_results, count_key = extract_int_with_key(
         args,
         ("results",),
         default=DEFAULT_RESULTS,
@@ -233,7 +233,7 @@ def _handle_tool_call(name: str, args: dict[str, Any]) -> ToolResult:
         args,
         ("max_chars_per_result", "max_chars"),
         default=DEFAULT_MAX_CHARS_PER_RESULT,
-        exclude_keys=("results",),
+        exclude_keys=(count_key,) if count_key is not None else (),
     )
     # extract_int ignores values <= 0; a missing-but-present key means
     # we really do want the fetch default rather than the user's value.

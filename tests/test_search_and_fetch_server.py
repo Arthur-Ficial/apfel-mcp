@@ -309,6 +309,27 @@ def test_handle_tool_call_tolerates_topic_synonym(monkeypatch):
     assert result.is_error is False
 
 
+@pytest.mark.parametrize(
+    ("args", "expected_results", "expected_cap"),
+    [
+        ({"limit": 2}, 2, 1800),
+        ({"max_results": "3"}, 3, 1800),
+        ({"limit": 2, "max_chars": 1000}, 2, 1000),
+        ({"results": 1, "size": 900}, 1, 900),
+    ],
+)
+def test_handle_tool_call_keeps_count_and_character_aliases_separate(
+    monkeypatch, args, expected_results, expected_cap
+):
+    def fake_search(query, results, max_chars_per_result):
+        return f"{query}: {results}, {max_chars_per_result}"
+
+    monkeypatch.setattr("apfel_mcp.search_and_fetch_server.search_and_fetch", fake_search)
+    result = _handle_tool_call("search", {"query": "apfel", **args})
+    assert result.is_error is False
+    assert result.text == f"apfel: {expected_results}, {expected_cap}"
+
+
 def test_handle_tool_call_unknown_tool_returns_error():
     result = _handle_tool_call("not_search_and_fetch", {"query": "x"})
     assert result.is_error is True
