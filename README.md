@@ -17,7 +17,7 @@ They are [MCP](https://modelcontextprotocol.io) servers: you attach one to apfel
 | Search the web | `apfel-mcp-ddg-search` | a search query | experimental (DuckDuckGo scrape) |
 | Ask a question that needs the web | `apfel-mcp-search-and-fetch` | a question | searches **and** reads, in one call - start here |
 | Read a local text file | `apfel-mcp-fs` | a file path | read-only, no writing/deleting |
-| Check today's date or convert a time | `apfel-mcp-datetime` | optional time and target zone | offline, uses the host clock |
+| Check today's date or convert a time | `apfel-mcp-datetime` | target zone required for conversions | offline, uses the host clock |
 
 Not sure? Use **`apfel-mcp-search-and-fetch`** - it covers most "look something up on the web and answer" needs in a single, token-cheap tool call.
 
@@ -101,10 +101,10 @@ The `sliding-window` strategy is recommended because these tools return a lot of
 
 ```bash
 apfel --mcp $(which apfel-mcp-datetime) "What day is it in Tokyo?"
-apfel --mcp $(which apfel-mcp-datetime) "Convert 2025-12-31T23:15Z to Asia/Tokyo."
+apfel --mcp $(which apfel-mcp-datetime) "Call datetime with when=2025-12-31T23:15Z and timezone=Asia/Tokyo."
 ```
 
-The `datetime` tool reads the host clock in the host's local timezone by default. Both arguments are optional.
+With no arguments, `datetime` reads the host clock in the host's local timezone. For a timestamp conversion, pass both `when` and `timezone`. Use `timezone="local"` to convert to the host's own timezone.
 
 - `when` accepts `now`, `today`, `yesterday`, `tomorrow`, or a timestamp such as `2025-12-31T23:15Z`. Calendar days are relative to the target zone.
 - `timezone` accepts `local` or an installed IANA name such as `Asia/Tokyo` or `UTC`. Python uses the system timezone database or the `tzdata` package, which installs automatically on Windows.
