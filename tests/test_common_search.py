@@ -259,3 +259,28 @@ def test_cache_expires_after_ttl(monkeypatch):
 def test_cache_ttl_constant_is_60_seconds():
     """Regression check for the documented TTL."""
     assert CACHE_TTL_SECONDS == 60
+
+
+@pytest.mark.parametrize("term", ["Anomaly detection", "Unusual traffic"])
+def test_search_keeps_results_that_mention_challenge_terms(term):
+    with patch("apfel_mcp.common.search.httpx.Client") as client:
+        response = client.return_value.__enter__.return_value.post.return_value
+        response.text = f"""
+            <title>{term}</title>
+            <div class="result">
+                <a class="result__a" href="https://example.org/article">{term}</a>
+                <div class="result__snippet">How to recognize {term}</div>
+            </div>
+        """
+        result = search(term)
+    assert [row.title for row in result.results] == [term]
+    assert result.results[0].url == "https://example.org/article"
+
+
+@pytest.mark.parametrize("notice", ['<form id="anomaly-form"></form>', "Unusual traffic"])
+def test_search_reports_challenge_page_without_results(notice):
+    with patch("apfel_mcp.common.search.httpx.Client") as client:
+        response = client.return_value.__enter__.return_value.post.return_value
+        response.text = notice
+        with pytest.raises(SearchError, match="rate-limited"):
+            search("weather")
