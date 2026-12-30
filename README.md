@@ -116,7 +116,7 @@ If reliability matters more to you than zero configuration, run your own [SearXN
 
 - **No writing, moving, renaming, or deleting.** It only reads. Apple's on-device 3B model is refusal-heavy on destructive file operations and the 4096-token context can't hold the state needed to organize a folder, so write operations are out of scope. Point a larger model at a general filesystem agent if that's your use case.
 - **One file at a time, bounded.** Output is hard-capped at 6000 characters (~1500 tokens). A large log or source file is truncated with a visible suffix - you get the first slice, not the whole thing.
-- **Text only.** Files with NUL bytes are refused rather than dumped into the context as garbage.
+- **Regular text files only.** Named pipes and other non-regular files are refused rather than opened. Files with NUL bytes are refused rather than dumped into the context as garbage.
 - **Allowlisted.** Reads are confined to the directories in `APFEL_MCP_FS_ROOTS` (colon-separated absolute paths; defaults to the process working directory). Paths outside - including via `..` or symlinks that resolve outside - are refused. Set the roots to exactly the directories you want apfel to see.
 
 ## Development
