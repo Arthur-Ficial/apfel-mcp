@@ -112,6 +112,26 @@ def test_tools_call_dispatches_to_handler_with_name_and_args():
     assert result["isError"] is False
 
 
+def test_tools_call_treats_null_arguments_like_omitted_arguments():
+    """Clients can send null for a tool that takes no arguments."""
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "status"}},
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "status", "arguments": None},
+        },
+    ]
+    responses = _run(requests, [{"name": "status"}], _noop_handler)
+
+    assert [r["id"] for r in responses] == [1, 2]
+    assert [r["result"]["content"][0]["text"] for r in responses] == [
+        "called status with {}",
+        "called status with {}",
+    ]
+
+
 def test_tools_call_wraps_error_result_with_isError_true():
     """When the handler returns is_error=True, the response carries isError: true."""
     def handler(name, args):
@@ -210,3 +230,25 @@ def test_malformed_json_line_does_not_crash_server():
     response = json.loads(lines[-1])
     assert response["id"] == 9
     assert response["result"] == {}
+
+
+def test_bad_tool_call_shapes_do_not_interrupt_following_requests():
+    """Return invalid params without calling the handler or dropping the next ping."""
+    malformed = [
+        ["not", "an object"],
+        {"name": ["search"]},
+        {"name": "search", "arguments": []},
+        {"name": "search", "arguments": "wrong"},
+    ]
+    requests = [
+        {"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": params}
+        for i, params in enumerate(malformed)
+    ]
+    requests.append({"jsonrpc": "2.0", "id": 4, "method": "ping"})
+    calls = []
+    responses = _run(requests, [{"name": "search"}], lambda *args: calls.append(args))
+
+    assert not calls
+    assert [r["id"] for r in responses] == list(range(5))
+    assert [r["error"]["code"] for r in responses[:-1]] == [-32602] * 4
+    assert responses[-1]["result"] == {}
