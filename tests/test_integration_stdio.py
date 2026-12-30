@@ -256,6 +256,50 @@ def test_search_and_fetch_subprocess_web_search_alias_works():
     assert rc == 0, f"server exited with code {rc}\nstderr:\n{stderr}"
 
 
+# --- fs ---
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="requires a POSIX named pipe")
+def test_fs_subprocess_refuses_named_pipe_and_keeps_serving(tmp_path, monkeypatch):
+    """A FIFO without a writer must not block the stdio MCP server."""
+    pipe = tmp_path / "events.pipe"
+    os.mkfifo(pipe)
+    regular = tmp_path / "note.txt"
+    regular.write_text("still serving", encoding="utf-8")
+    monkeypatch.setenv("APFEL_MCP_FS_ROOTS", str(tmp_path))
+
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "read_file", "arguments": {"path": str(pipe)}},
+        },
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "read_file", "arguments": {"path": str(regular)}},
+        },
+    ]
+    proc = subprocess.run(
+        [sys.executable, "-m", "apfel_mcp.fs_server"],
+        input="".join(json.dumps(request) + "\n" for request in requests),
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=True,
+    )
+    responses = [json.loads(line) for line in proc.stdout.splitlines()]
+    assert [response["id"] for response in responses] == [1, 2, 3]
+    error = responses[1]["result"]
+    assert error["isError"] is True
+    assert "regular file" in error["content"][0]["text"]
+    normal = responses[2]["result"]
+    assert normal["isError"] is False
+    assert normal["content"][0]["text"] == "still serving"
+
+
 # --- cross-cutting: clean EOF shutdown ---
 
 @pytest.mark.parametrize(
