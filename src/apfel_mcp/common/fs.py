@@ -89,14 +89,17 @@ def read_file_slice(path_str: str, roots: list[Path], max_chars: int) -> FsResul
     """Read a bounded slice of a text file under the allowlist.
 
     Raises FsError for: path outside roots, missing file, a directory, a binary
-    file, or an unreadable file. Output is hard-capped at HARD_CAP characters
-    regardless of ``max_chars``.
+    file, a non-regular file, or an unreadable file. Output is hard-capped at
+    HARD_CAP characters regardless of ``max_chars``.
     """
     target = _resolve_within(path_str, roots)
     if target.is_dir():
         raise FsError(f"fs: '{target}' is a directory, not a file")
     if not target.exists():
         raise FsError(f"fs: no such file: {target}")
+    # A named pipe can block in open() indefinitely waiting for a writer.
+    if not target.is_file():
+        raise FsError(f"fs: '{target}' is not a regular file")
 
     try:
         with open(target, "rb") as fh:
