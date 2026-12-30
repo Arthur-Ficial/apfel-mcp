@@ -26,7 +26,7 @@ import os
 import socket
 import ssl
 from dataclasses import dataclass
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import httpx
 from bs4 import BeautifulSoup
@@ -51,21 +51,67 @@ REQUEST_TIMEOUT_SECONDS: float = 10.0
 USER_AGENT: str = "apfel-mcp/url-fetch/0.1.0 (+https://github.com/Arthur-Ficial/apfel-mcp)"
 
 _ALLOWED_SCHEMES: frozenset[str] = frozenset({"http", "https"})
-
-_PRIVATE_NETWORKS: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = (
-    ipaddress.ip_network("127.0.0.0/8"),
-    ipaddress.ip_network("10.0.0.0/8"),
-    ipaddress.ip_network("172.16.0.0/12"),
-    ipaddress.ip_network("192.168.0.0/16"),
-    ipaddress.ip_network("169.254.0.0/16"),  # link-local, incl. AWS metadata
-    ipaddress.ip_network("::1/128"),
-    ipaddress.ip_network("fc00::/7"),  # IPv6 unique local
-    ipaddress.ip_network("fe80::/10"),  # IPv6 link-local
-)
+_MAX_REDIRECTS: int = 5
+_REDIRECT_STATUSES: frozenset[int] = frozenset({301, 302, 303, 307, 308})
 
 _BLOCKED_HOSTNAMES: frozenset[str] = frozenset(
     {"localhost", "localhost.localdomain", "ip6-localhost"}
 )
+
+
+def _looks_obfuscated_ip(host: str) -> bool:
+    """Detect decimal, octal, hex, or short-form IPv4 literals (e.g., 0177.0.0.1, 2130706433)."""
+    parts = host.split(".")
+    if all(p and (p.isdigit() or p.lower().startswith("0x")) for p in parts):
+        if len(parts) != 4:
+            return True
+        if any(p.lower().startswith("0x") or (len(p) > 1 and p.startswith("0")) for p in parts):
+            return True
+    return False
+
+
+def _is_disallowed_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """Strict public-IP allowlist (blocks non-public IPv4 and non-2000::/3 / special IPv6).
+
+    Adapted from WIMP v0.3.0-alpha.1 (https://github.com/DheelepN/wimp, MIT OR Apache-2.0).
+    """
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return _is_disallowed_ip(ip.ipv4_mapped)
+        raw_b = ip.packed
+        s0 = int.from_bytes(raw_b[0:2], "big")
+        s1 = int.from_bytes(raw_b[2:4], "big")
+        s2 = int.from_bytes(raw_b[4:6], "big")
+        not_global_unicast = (s0 & 0xE000) != 0x2000
+        is_special_2001 = s0 == 0x2001 and (
+            s1 == 0x0DB8
+            or s1 == 0x0000
+            or (s1 == 0x0002 and s2 == 0)
+            or (s1 & 0xFFF0) == 0x0010
+        )
+        return (
+            ip.is_loopback
+            or ip.is_unspecified
+            or ip.is_multicast
+            or not_global_unicast
+            or is_special_2001
+            or s0 == 0x2002
+        )
+    a, b, c = ip.packed[0], ip.packed[1], ip.packed[2]
+    return (
+        a == 0
+        or a == 10
+        or (a == 100 and 64 <= b <= 127)
+        or a == 127
+        or (a == 169 and b == 254)
+        or (a == 172 and 16 <= b <= 31)
+        or (a == 192 and b == 0 and c in (0, 2))
+        or (a == 192 and b == 168)
+        or (a == 198 and b in (18, 19))
+        or (a == 198 and b == 51 and c == 100)
+        or (a == 203 and b == 0 and c == 113)
+        or a >= 224
+    )
 
 
 class FetchError(Exception):
@@ -109,17 +155,32 @@ def fetch_and_extract(
     _validate_url(url)
     effective_cap = min(max_chars, HARD_CAP_CHARS)
 
-    # Fetch. See the _DEFAULT_SSL_CONTEXT docstring above for why we pass an
-    # explicit SSLContext instead of relying on httpx's default verify=True.
+    # Fetch with manual redirect handling so every redirect hop passes _validate_url().
+    # See the _DEFAULT_SSL_CONTEXT docstring above for why we pass an explicit SSLContext.
+    current_url = url
     try:
         with httpx.Client(
             timeout=REQUEST_TIMEOUT_SECONDS,
-            follow_redirects=True,
+            follow_redirects=False,
             cookies=None,
             headers={"User-Agent": USER_AGENT},
             verify=_DEFAULT_SSL_CONTEXT,
         ) as client:
-            response = client.get(url)
+            for _ in range(_MAX_REDIRECTS + 1):
+                response = client.get(current_url)
+                if response.status_code in _REDIRECT_STATUSES:
+                    location = response.headers.get("location")
+                    if not location:
+                        raise FetchError(
+                            f"HTTP {response.status_code} redirect missing Location header"
+                        )
+                    next_url = urljoin(current_url, location)
+                    _validate_url(next_url)
+                    current_url = next_url
+                    continue
+                break
+            else:
+                raise FetchError(f"too many redirects (>{_MAX_REDIRECTS})")
     except httpx.HTTPError as exc:
         raise FetchError(f"fetch failed: {exc}") from exc
 
@@ -232,10 +293,13 @@ def _strip_noisy_tags_from_html(html_fragment: str) -> str:
 
 
 def _validate_url(url: str) -> None:
-    """Validate scheme, extract host, check SSRF blocklist.
+    """Validate scheme, syntax, and public-IP SSRF allowlist.
 
     Raises FetchError with a user-visible message on any violation.
     """
+    if not url or any(ord(c) <= 0x20 or ord(c) == 0x7F or c == "\\" for c in url):
+        raise FetchError("invalid URL: disallowed whitespace, control character, or backslash")
+
     try:
         parsed = urlparse(url)
     except ValueError as exc:
@@ -248,6 +312,9 @@ def _validate_url(url: str) -> None:
             f"{scheme or '(none)'}"
         )
 
+    if "@" in parsed.netloc:
+        raise FetchError("invalid URL: userinfo '@' is not allowed")
+
     host = parsed.hostname
     if not host:
         raise FetchError(f"invalid URL: missing host in {url}")
@@ -256,27 +323,41 @@ def _validate_url(url: str) -> None:
     if os.environ.get("URL_FETCH_ALLOW_PRIVATE_NETWORKS"):
         return
 
+    host_clean = host.lower().rstrip(".")
+    if not host_clean or "%" in host_clean:
+        raise FetchError("invalid URL: malformed host or IPv6 zone identifier")
+
     # Explicit hostname blocklist (localhost variants)
-    if host.lower() in _BLOCKED_HOSTNAMES:
+    if host_clean in _BLOCKED_HOSTNAMES or host_clean.endswith(
+        (".localhost", ".local", ".internal")
+    ):
         raise FetchError(
-            "url-fetch: localhost blocked "
+            "url-fetch: localhost or private network domain blocked "
             "(set URL_FETCH_ALLOW_PRIVATE_NETWORKS=1 to override)"
         )
 
-    # Resolve all addresses for this host and check each
-    resolved_ips = _resolve_host(host)
+    if _looks_obfuscated_ip(host_clean):
+        raise FetchError(
+            f"url-fetch: {host} uses obfuscated IP notation (private network guard) - blocked"
+        )
+
+    # Resolve all addresses for this host and fail closed on non-public or unparseable entries
+    resolved_ips = _resolve_host(host_clean)
     for ip_str in resolved_ips:
+        if "%" in ip_str:
+            raise FetchError(f"url-fetch: {host} resolved to scoped address - blocked")
         try:
             ip_obj = ipaddress.ip_address(ip_str)
-        except ValueError:
-            continue
-        for network in _PRIVATE_NETWORKS:
-            if ip_obj in network:
-                raise FetchError(
-                    f"url-fetch: {host} resolves to private network "
-                    f"({ip_obj} in {network}) - blocked "
-                    f"(set URL_FETCH_ALLOW_PRIVATE_NETWORKS=1 to override)"
-                )
+        except ValueError as exc:
+            raise FetchError(
+                f"url-fetch: {host} resolved to unparseable address ({ip_str})"
+            ) from exc
+        if _is_disallowed_ip(ip_obj):
+            raise FetchError(
+                f"url-fetch: {host} resolves to private network "
+                f"({ip_obj}) - blocked "
+                f"(set URL_FETCH_ALLOW_PRIVATE_NETWORKS=1 to override)"
+            )
 
 
 def _resolve_host(host: str) -> list[str]:
