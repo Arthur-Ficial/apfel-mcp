@@ -160,7 +160,9 @@ def _dispatch(
         if not isinstance(params, dict):
             return _error(msg_id, -32602, "Tool parameters must be an object")
         name = params.get("name", "")
-        arguments = params.get("arguments", {})
+        arguments = params.get("arguments")
+        if arguments is None:
+            arguments = {}
         if not isinstance(name, str) or not isinstance(arguments, dict):
             return _error(msg_id, -32602, "Expected a string tool name and an arguments object")
         if name not in tool_names:

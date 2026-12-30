@@ -112,6 +112,26 @@ def test_tools_call_dispatches_to_handler_with_name_and_args():
     assert result["isError"] is False
 
 
+def test_tools_call_treats_null_arguments_like_omitted_arguments():
+    """Clients can send null for a tool that takes no arguments."""
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "status"}},
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "status", "arguments": None},
+        },
+    ]
+    responses = _run(requests, [{"name": "status"}], _noop_handler)
+
+    assert [r["id"] for r in responses] == [1, 2]
+    assert [r["result"]["content"][0]["text"] for r in responses] == [
+        "called status with {}",
+        "called status with {}",
+    ]
+
+
 def test_tools_call_wraps_error_result_with_isError_true():
     """When the handler returns is_error=True, the response carries isError: true."""
     def handler(name, args):
