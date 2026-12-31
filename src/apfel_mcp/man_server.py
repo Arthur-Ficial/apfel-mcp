@@ -18,7 +18,8 @@ TOOLS: list[dict[str, Any]] = [
         "description": (
             "Read a plain-text excerpt of an installed local manual page. "
             "Read-only; does not run the named command, fetch documentation from "
-            "the web, or accept paths or command flags. Long pages may be incomplete. "
+            "the web, or accept paths or command flags as page names. "
+            "Use optional find to locate a flag or keyword beyond the initial excerpt. "
             f"Requires man on PATH; output hard cap {HARD_CAP} characters. "
             "Example: man_page(page='printf', section='3')."
         ),
@@ -29,6 +30,13 @@ TOOLS: list[dict[str, Any]] = [
                 "section": {
                     "type": "string",
                     "description": "Optional manual section, e.g. 1 or 3",
+                },
+                "find": {
+                    "type": "string",
+                    "description": (
+                        "Optional literal search in the entire page, e.g. -S or sort; "
+                        "flags are case-sensitive, other terms ignore case (max 128 chars)"
+                    ),
                 },
                 "max_chars": {
                     "type": "integer",
@@ -54,15 +62,22 @@ def _handle_tool_call(name: str, args: dict[str, Any]) -> ToolResult:
         section = str(section)
 
     page = extract_string(
-        {key: value for key, value in args.items() if key != "section"},
+        {key: value for key, value in args.items() if key not in ("section", "find")},
         ("page", "command", "name", "topic", "manual"),
     )
     if not page:
         return ToolResult(text="man_page: missing 'page' argument.", is_error=True)
 
+    find = args.get("find")
+    if find is not None and not isinstance(find, str):
+        return ToolResult(text="Invalid find: use a string.", is_error=True)
+
     max_chars = min(extract_int(args, ("max_chars",), DEFAULT_MAX_CHARS), HARD_CAP)
     try:
-        text = read_man_page(page, section, max_chars=max_chars)
+        if find is None:
+            text = read_man_page(page, section, max_chars=max_chars)
+        else:
+            text = read_man_page(page, section, max_chars=max_chars, find=find)
     except ManError as exc:
         return ToolResult(text=truncate_to(str(exc), HARD_CAP)[0], is_error=True)
     return ToolResult(text=text)

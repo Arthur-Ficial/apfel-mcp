@@ -16,6 +16,10 @@ _SECTION = re.compile(r"(?:[1-9][A-Za-z0-9]{0,7}|[nl])\Z", re.ASCII)
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 _OVERSTRIKE = re.compile(r".\x08")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+_FLAG = re.compile(r"-{1,2}[A-Za-z0-9][A-Za-z0-9_-]*\Z")
+_FIND_MAX = 128
+_CONTEXT_CHARS = 600
+_TRUNCATION_HINT = '\n\n[... truncated; more text exists. Use find="term".]'
 
 
 class ManError(Exception):
@@ -26,18 +30,29 @@ def read_man_page(
     page: str,
     section: str | None = None,
     max_chars: int = DEFAULT_MAX_CHARS,
+    find: str | None = None,
 ) -> str:
     """Return a bounded plain-text excerpt for an installed man page.
 
     Only named pages (and optionally a conventional manual section) are
     allowed, not paths, flags or shell commands. The trusted system man
     executable and its normal manual database are used; none are installed
-    or downloaded here.
+    or downloaded here. The optional find string is searched only in the
+    normalized stdout, never included in the command or environment.
     """
     if not _PAGE.fullmatch(page):
         raise ManError("Invalid page name: use a short name such as ls or printf, not a path.")
     if section is not None and not _SECTION.fullmatch(section):
         raise ManError("Invalid section: use a manual section such as 1, 3, 3p or n.")
+    if find is not None:
+        if (
+            not isinstance(find, str)
+            or not find.strip()
+            or len(find) > _FIND_MAX
+            or not find.isprintable()
+        ):
+            raise ManError("Invalid find: use a short printable search string (1-128 chars).")
+        find = find.strip()
     command = ["man", "-P", "cat"]
     if section is not None:
         command.append(section)
@@ -75,4 +90,76 @@ def read_man_page(
     text = _OVERSTRIKE.sub("", _ANSI.sub("", result.stdout))
     text = _CONTROL.sub("", text)
     cap = max(1, min(max_chars, HARD_CAP))
-    return truncate_to(text, cap)[0]
+    if find is not None:
+        return _find_passages(text, find, cap)
+    if len(text) <= cap:
+        return text
+    if cap <= len(_TRUNCATION_HINT):
+        return truncate_to(text, cap)[0]
+    return text[: cap - len(_TRUNCATION_HINT)] + _TRUNCATION_HINT
+
+
+def _find_passages(text: str, query: str, cap: int) -> str:
+    """Find literal context in the complete, already normalized page.
+
+    For option-shaped queries match whole, case-sensitive flags and prefer
+    definition lines over incidental references in examples or the synopsis.
+    Other literal keywords are case-insensitive. Each match gets bounded
+    context, including a few following wrapped lines, without crossing the
+    next option or blank paragraph. The shared truncator caps the result.
+    """
+    is_flag = bool(_FLAG.fullmatch(query))
+    if is_flag:
+        pattern = re.compile(r"(?<![\w-])" + re.escape(query) + r"(?![\w-])")
+    else:
+        pattern = re.compile(re.escape(query), re.IGNORECASE)
+    lines = text.splitlines()
+    hits = []
+    for index, line in enumerate(lines):
+        match = pattern.search(line)
+        if match:
+            definition = is_flag and line.lstrip().startswith("-")
+            hits.append((not definition, index, match.start(), match.end()))
+    if not hits:
+        return truncate_to("No matches found in the manual page.", cap)[0]
+    hits.sort()
+    passages = []
+    covered: set[int] = set()
+    used = 0
+    for _, index, start, end in hits:
+        if index in covered:
+            continue
+        line = lines[index]
+        # Keep a hit visible even when a single source line is very long.
+        budget = min(_CONTEXT_CHARS, cap)
+        before = min(start, max(0, (budget - (end - start)) // 4))
+        left = start - before
+        right = max(end, left + max(1, budget - 2))
+        excerpt = ("…" if left else "") + line[left:right]
+        if right < len(line):
+            excerpt += "…"
+        covered.add(index)
+        for following in range(index + 1, min(index + 5, len(lines))):
+            candidate = lines[following]
+            if not candidate.strip() or candidate.lstrip().startswith("-"):
+                break
+            # Preserve a following line if it contains another match by
+            # letting it get its own excerpt; avoid duplicate context.
+            if pattern.search(candidate):
+                break
+            remaining = budget - len(excerpt) - 1
+            if remaining <= 0:
+                break
+            excerpt += "\n" + candidate[:remaining]
+            covered.add(following)
+            if len(candidate) > remaining:
+                excerpt += "…"
+                break
+        passages.append(excerpt)
+        used += len(excerpt) + 2
+        if used >= cap:
+            # Include an omission marker if later matches cannot be shown.
+            if len(passages) < len(hits):
+                passages.append("[More matching passages omitted.]")
+            break
+    return truncate_to("\n\n".join(passages), cap)[0]

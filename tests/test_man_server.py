@@ -56,3 +56,26 @@ def test_round_trip_through_stdio(monkeypatch):
     response = json.loads(output.getvalue())
     assert response["id"] == 1
     assert response["result"]["content"][0]["text"] == "LS(1)"
+
+
+def test_find_only_cannot_be_reinterpreted_as_page():
+    with patch("apfel_mcp.man_server.read_man_page") as read:
+        result = _handle_tool_call("man_page", {"find": "-S"})
+    assert result.is_error
+    assert "page" in result.text
+    read.assert_not_called()
+
+
+def test_find_reaches_tool_and_schema():
+    assert TOOLS[0]["inputSchema"]["properties"]["find"]["type"] == "string"
+    with patch("apfel_mcp.man_server.read_man_page", return_value="-S sort") as read:
+        result = _handle_tool_call("man_page", {"page": "ls", "find": "-S"})
+    assert not result.is_error
+    read.assert_called_once_with("ls", None, max_chars=2000, find="-S")
+
+
+def test_invalid_find_type_returns_error_without_subprocess():
+    with patch("apfel_mcp.man_server.read_man_page") as read:
+        result = _handle_tool_call("man_page", {"page": "ls", "find": True})
+    assert result.is_error
+    read.assert_not_called()

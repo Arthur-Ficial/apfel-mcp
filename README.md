@@ -17,7 +17,7 @@ They are [MCP](https://modelcontextprotocol.io) servers: you attach one to apfel
 | Search the web | `apfel-mcp-ddg-search` | a search query | experimental (DuckDuckGo scrape) |
 | Ask a question that needs the web | `apfel-mcp-search-and-fetch` | a question | searches **and** reads, in one call - start here |
 | Read a local text file | `apfel-mcp-fs` | a file path | read-only, no writing/deleting |
-| Look up an installed manual page | `apfel-mcp-man` | a page name, optional section | no network or arbitrary command execution |
+| Look up an installed manual page | `apfel-mcp-man` | a page name, optional section and find term | no network or arbitrary command execution |
 
 Not sure? Use **`apfel-mcp-search-and-fetch`** - it covers most "look something up on the web and answer" needs in a single, token-cheap tool call.
 
@@ -28,7 +28,7 @@ Not sure? Use **`apfel-mcp-search-and-fetch`** - it covers most "look something 
 - **`apfel-mcp-search-and-fetch`** — compound tool: search then fetch the top N results in a single tool call. Saves ~500 tokens of tool-call schema and conversation overhead versus calling search + fetch separately. Hard cap 5000 chars (~1250 tokens).
 - **`apfel-mcp-fs`** — read a bounded slice of a local text file. **Read-only**: it cannot write, move, or delete anything. Path allowlist via `APFEL_MCP_FS_ROOTS` (defaults to the working directory); paths outside the roots and binary files are refused. Default ~4000 chars, hard cap 6000 chars. See [fs caveats](#fs-caveats).
 
-- **`apfel-mcp-man`** — read a bounded excerpt of a local installed man page. Default 2000 chars, hard cap 3000 chars. Requires a local `man` executable and installed pages. See [man caveats](#man-caveats).
+- **`apfel-mcp-man`** — read a bounded excerpt of a local installed man page, or use optional `find` to locate matching passages in the full page. Default 2000 chars, hard cap 3000 chars. Requires a local `man` executable and installed pages. See [man caveats](#man-caveats).
 
 ## Why a separate repo
 
@@ -89,7 +89,7 @@ APFEL_MCP_FS_ROOTS="$HOME/Downloads" apfel --mcp $(which apfel-mcp-fs) "Read ~/D
 Read a local manual page:
 
 ```bash
-apfel --mcp $(which apfel-mcp-man) "How can I use the ls command? Read its manual page."
+apfel --mcp $(which apfel-mcp-man) "Which ls flag sorts by file size? Search its manual for -S."
 ```
 
 All three web tools attached in chat mode:
@@ -130,6 +130,8 @@ If reliability matters more to you than zero configuration, run your own [SearXN
 - **Allowlisted.** Reads are confined to the directories in `APFEL_MCP_FS_ROOTS` (colon-separated absolute paths; defaults to the process working directory). Paths outside - including via `..` or symlinks that resolve outside - are refused. Set the roots to exactly the directories you want apfel to see.
 
 ## man caveats
+
+- The optional `find` argument returns matching passages anywhere in the normalized manual text, within the same character cap. Flag searches are case-sensitive and match whole flags (e.g. `-S` is not `-s` or `-SS`); other terms are literal, case-insensitive text within a normalized line (not regular expressions or cross-line phrases). A match-free result is explicit. A truncated initial excerpt includes a search hint when the budget allows. Example tool call: `man_page(page="tar", find="--strip-components")`. Search is local and never adds arguments to the man command.
 
 - Named pages only (such as `ls` or `printf`, optionally section `3`); no paths,
   command flags, built-in shell help or evaluation of the named command.

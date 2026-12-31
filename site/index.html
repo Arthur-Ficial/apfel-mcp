@@ -170,7 +170,7 @@
       {bin:"apfel-mcp-url-fetch", give:"a URL", desc:"Reads one web page - article text only, ads and nav stripped.", c:"var(--t-fetch)"},
       {bin:"apfel-mcp-ddg-search", give:"a search query", desc:"Raw DuckDuckGo results. Experimental (no official API).", c:"var(--t-search)"},
       {bin:"apfel-mcp-fs", give:"a file path", desc:"Reads a local text file. Read-only, path-allowlisted.", c:"var(--t-fs)"},
-      {bin:"apfel-mcp-man", give:"a manual page name", desc:"Reads a bounded excerpt of an installed local man page.", c:"var(--t-fs)"}
+      {bin:"apfel-mcp-man", give:"a manual page name, optional search term", desc:"Reads a bounded excerpt or matching passages from an installed local man page.", c:"var(--t-fs)"}
     ];
     document.getElementById("toolgrid").innerHTML = TOOLS.map(t=>`
       <div class="tg" style="--tc:${t.c}">
