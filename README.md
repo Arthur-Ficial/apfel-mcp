@@ -136,7 +136,10 @@ If reliability matters more to you than zero configuration, run your own [SearXN
 - Named pages only (such as `ls` or `printf`, optionally section `3`); no paths,
   command flags, built-in shell help or evaluation of the named command.
 - Requires a trusted local `man` program and its normal installed manual database.
-  It uses a plain-text pager and a five-second timeout. Missing pages, unavailable
+  If an explicitly selected section has no readable page, it tries the default
+  lookup once and labels the fallback (using the returned title when available).
+  Omit the section unless known. Both attempts share a five-second time budget
+  and the label counts toward the output cap. Missing pages, unavailable
   `man` (including typical Windows setups) and timeouts return errors.
 - No network requests or package installation. It invokes the system formatter,
   so its normal OS configuration and cache behavior still apply.

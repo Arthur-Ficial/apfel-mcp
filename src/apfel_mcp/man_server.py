@@ -21,7 +21,8 @@ TOOLS: list[dict[str, Any]] = [
             "the web, or accept paths or command flags as page names. "
             "Use optional find to locate a flag or keyword beyond the initial excerpt. "
             f"Requires man on PATH; output hard cap {HARD_CAP} characters. "
-            "Example: man_page(page='printf', section='3')."
+            "Omit section unless known; an unreadable section falls back to the default page. "
+            "Example: man_page(page='ls', find='-S')."
         ),
         "inputSchema": {
             "type": "object",
@@ -29,7 +30,7 @@ TOOLS: list[dict[str, Any]] = [
                 "page": {"type": "string", "description": "Manual page name, e.g. ls"},
                 "section": {
                     "type": "string",
-                    "description": "Optional manual section, e.g. 1 or 3",
+                    "description": "Optional known manual section; omit rather than guess",
                 },
                 "find": {
                     "type": "string",

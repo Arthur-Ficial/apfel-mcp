@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import time
 
 from apfel_mcp.common.budget import truncate_to
 
@@ -53,36 +54,45 @@ def read_man_page(
         ):
             raise ManError("Invalid find: use a short printable search string (1-128 chars).")
         find = find.strip()
-    command = ["man", "-P", "cat"]
-    if section is not None:
-        command.append(section)
-    command.append(page)
-
     env = os.environ.copy()
     for key in ("MANOPT", "MANROFFOPT", "MAN_KEEP_FORMATTING"):
         env.pop(key, None)
     env.update(MANPAGER="cat", PAGER="cat", MANWIDTH="80")
 
-    try:
-        result = subprocess.run(
-            command,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=TIMEOUT,
-            env=env,
-            check=False,
-            shell=False,
-        )
-    except FileNotFoundError as exc:
-        raise ManError("man is not installed or is not on PATH.") from exc
-    except subprocess.TimeoutExpired as exc:
-        raise ManError("Manual-page lookup timed out.") from exc
-    except OSError as exc:
-        raise ManError("The local man program could not start.") from exc
+    deadline = time.monotonic() + TIMEOUT
 
+    def lookup(selected_section: str | None) -> subprocess.CompletedProcess[str]:
+        command = ["man", "-P", "cat"]
+        if selected_section is not None:
+            command.append(selected_section)
+        command.append(page)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ManError("Manual-page lookup timed out.")
+        try:
+            return subprocess.run(
+                command,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=remaining,
+                env=env,
+                check=False,
+                shell=False,
+            )
+        except FileNotFoundError as exc:
+            raise ManError("man is not installed or is not on PATH.") from exc
+        except subprocess.TimeoutExpired as exc:
+            raise ManError("Manual-page lookup timed out.") from exc
+        except OSError as exc:
+            raise ManError("The local man program could not start.") from exc
+
+    result = lookup(section)
+    fallback = section is not None and (result.returncode != 0 or not result.stdout.strip())
+    if fallback:
+        result = lookup(None)
     if result.returncode or not result.stdout.strip():
         raise ManError("No readable manual page found for that name and section.")
 
@@ -90,13 +100,27 @@ def read_man_page(
     text = _OVERSTRIKE.sub("", _ANSI.sub("", result.stdout))
     text = _CONTROL.sub("", text)
     cap = max(1, min(max_chars, HARD_CAP))
+    prefix = ""
+    if fallback:
+        # Identify the actual default page using its header when available.
+        # Do not infer a section when the formatter does not supply one.
+        title = re.match(
+            r"\s*(" + re.escape(page) + r"\([A-Za-z0-9]+\))(?=\s|$)",
+            text,
+            flags=re.IGNORECASE,
+        )
+        actual = title.group(1) if title else page
+        prefix = f"[{page}({section}) unavailable; using default manual: {actual}.]\n\n"
+        if len(prefix) >= cap:
+            return truncate_to(prefix, cap)[0]
+        cap -= len(prefix)
     if find is not None:
-        return _find_passages(text, find, cap)
+        return prefix + _find_passages(text, find, cap)
     if len(text) <= cap:
-        return text
+        return prefix + text
     if cap <= len(_TRUNCATION_HINT):
-        return truncate_to(text, cap)[0]
-    return text[: cap - len(_TRUNCATION_HINT)] + _TRUNCATION_HINT
+        return prefix + truncate_to(text, cap)[0]
+    return prefix + text[: cap - len(_TRUNCATION_HINT)] + _TRUNCATION_HINT
 
 
 def _find_passages(text: str, query: str, cap: int) -> str:

@@ -186,3 +186,91 @@ def test_long_alias_definition_preferred_over_synopsis():
         result = read_man_page("grep", find="--invert-match", max_chars=100)
     assert result.startswith("    -v, --invert-match")
     assert "select non-matching lines" in result
+
+
+@pytest.mark.parametrize(("page", "section", "flag", "answer"), [
+    ("grep", "3", "-v", "select non-matching lines"),
+    ("ls", "2", "-S", "sort by size"),
+    ("tar", "8", "--strip-components", "remove leading components"),
+])
+def test_wrong_section_falls_back_to_default_and_identifies_it(page, section, flag, answer):
+    missing = subprocess.CompletedProcess([], 16, "", "No manual entry")
+    found = subprocess.CompletedProcess(
+        [], 0, f"{page.upper()}(1)\n" + "intro\n" * 500 + f"\n    {flag}\n        {answer}\n", ""
+    )
+    with patch("apfel_mcp.common.man.subprocess.run", side_effect=[missing, found]) as run:
+        result = read_man_page(page, section, find=flag, max_chars=200)
+    assert [c.args[0] for c in run.call_args_list] == [
+        ["man", "-P", "cat", section, page], ["man", "-P", "cat", page]
+    ]
+    assert all(c.kwargs["timeout"] <= 5 and not c.kwargs["shell"] for c in run.call_args_list)
+    assert f"{page}({section})" in result and f"{page.upper()}(1)" in result
+    assert "default" in result and answer in result and len(result) <= 200
+
+
+def test_section_fallback_preserves_cap_and_search_hint():
+    missing = subprocess.CompletedProcess([], 1, "", "No manual entry")
+    found = subprocess.CompletedProcess([], 0, "LS(1)\n" + "x" * 5000, "")
+    with patch("apfel_mcp.common.man.subprocess.run", side_effect=[missing, found]):
+        result = read_man_page("ls", "2", max_chars=150)
+    assert len(result) <= 150 and "LS(1)" in result and "find" in result
+
+
+def test_fallback_without_recognizable_title_does_not_guess_section():
+    missing = subprocess.CompletedProcess([], 0, " ", "")
+    found = subprocess.CompletedProcess([], 0, "DESCRIPTION\nDetails\n", "")
+    with patch("apfel_mcp.common.man.subprocess.run", side_effect=[missing, found]):
+        result = read_man_page("ls", "2")
+    assert "default" in result and "DESCRIPTION" in result
+    assert "ls(1)" not in result.lower()
+
+
+def test_both_section_and_default_missing_returns_error():
+    missing = subprocess.CompletedProcess([], 16, "", "No manual entry")
+    with (
+        patch("apfel_mcp.common.man.subprocess.run", return_value=missing) as run,
+        pytest.raises(ManError, match="manual page"),
+    ):
+        read_man_page("unknown", "3")
+    assert run.call_count == 2
+
+
+def test_fallback_uses_only_remaining_timeout():
+    missing = subprocess.CompletedProcess([], 16, "", "")
+    found = subprocess.CompletedProcess([], 0, "GREP(1)\n", "")
+    with (
+        patch("apfel_mcp.common.man.time.monotonic", side_effect=[100, 100, 104]),
+        patch("apfel_mcp.common.man.subprocess.run", side_effect=[missing, found]) as run,
+    ):
+        read_man_page("grep", "3")
+    assert [c.kwargs["timeout"] for c in run.call_args_list] == [5, 1]
+
+
+def test_timeout_with_explicit_section_does_not_retry():
+    with (
+        patch(
+            "apfel_mcp.common.man.subprocess.run",
+            side_effect=subprocess.TimeoutExpired("man", 5),
+        ) as run,
+        pytest.raises(ManError, match="timed out"),
+    ):
+        read_man_page("grep", "3")
+    run.assert_called_once()
+
+
+def test_existing_section_without_find_match_does_not_retry():
+    existing = subprocess.CompletedProcess([], 0, "PRINTF(3)\nExisting page", "")
+    with patch("apfel_mcp.common.man.subprocess.run", return_value=existing) as run:
+        result = read_man_page("printf", "3", find="missing")
+    assert "No matches" in result
+    run.assert_called_once()
+
+def test_fallback_does_not_start_after_timeout_budget_exhausted():
+    missing = subprocess.CompletedProcess([], 16, "", "")
+    with (
+        patch("apfel_mcp.common.man.time.monotonic", side_effect=[100, 100, 105]),
+        patch("apfel_mcp.common.man.subprocess.run", return_value=missing) as run,
+        pytest.raises(ManError, match="timed out"),
+    ):
+        read_man_page("grep", "3")
+    run.assert_called_once()
