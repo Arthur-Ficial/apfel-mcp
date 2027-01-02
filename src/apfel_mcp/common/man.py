@@ -27,6 +27,11 @@ class ManError(Exception):
     """A local manual page could not be read."""
 
 
+def is_valid_section(section: str) -> bool:
+    """Whether a section can be passed as a literal manual lookup argument."""
+    return bool(_SECTION.fullmatch(section))
+
+
 def read_man_page(
     page: str,
     section: str | None = None,
@@ -42,8 +47,11 @@ def read_man_page(
     normalized stdout, never included in the command or environment.
     """
     if not _PAGE.fullmatch(page):
-        raise ManError("Invalid page name: use a short name such as ls or printf, not a path.")
-    if section is not None and not _SECTION.fullmatch(section):
+        raise ManError(
+            "Invalid page name: use a short name such as ls or printf, not a path or command. "
+            "Put flags in find."
+        )
+    if section is not None and not is_valid_section(section):
         raise ManError("Invalid section: use a manual section such as 1, 3, 3p or n.")
     if find is not None:
         if (

@@ -7,7 +7,13 @@ from typing import Any
 from apfel_mcp import __version__
 from apfel_mcp.common.arg_tolerance import extract_int, extract_string
 from apfel_mcp.common.budget import truncate_to
-from apfel_mcp.common.man import DEFAULT_MAX_CHARS, HARD_CAP, ManError, read_man_page
+from apfel_mcp.common.man import (
+    DEFAULT_MAX_CHARS,
+    HARD_CAP,
+    ManError,
+    is_valid_section,
+    read_man_page,
+)
 from apfel_mcp.common.mcp_protocol import ToolResult, run_server
 
 SERVER_NAME = "apfel-mcp-man"
@@ -21,7 +27,8 @@ TOOLS: list[dict[str, Any]] = [
             "the web, or accept paths or command flags as page names. "
             "Use optional find to locate a flag or keyword beyond the initial excerpt. "
             f"Requires man on PATH; output hard cap {HARD_CAP} characters. "
-            "Omit section unless known; an unreadable section falls back to the default page. "
+            "Omit section unless known; malformed sections are ignored, "
+            "and an unreadable section falls back to the default page. "
             "Example: man_page(page='ls', find='-S')."
         ),
         "inputSchema": {
@@ -30,7 +37,7 @@ TOOLS: list[dict[str, Any]] = [
                 "page": {"type": "string", "description": "Manual page name, e.g. ls"},
                 "section": {
                     "type": "string",
-                    "description": "Optional known manual section; omit rather than guess",
+                    "description": "Optional known manual section; malformed values are ignored",
                 },
                 "find": {
                     "type": "string",
@@ -61,6 +68,9 @@ def _handle_tool_call(name: str, args: dict[str, Any]) -> ToolResult:
         if not isinstance(section, (str, int)) or isinstance(section, bool):
             return ToolResult(text="Invalid section: use a string or integer.", is_error=True)
         section = str(section)
+        if not is_valid_section(section):
+            # A guessed optional section must not prevent a valid page lookup.
+            section = None
 
     page = extract_string(
         {key: value for key, value in args.items() if key not in ("section", "find")},

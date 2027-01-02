@@ -138,7 +138,9 @@ If reliability matters more to you than zero configuration, run your own [SearXN
 - Requires a trusted local `man` program and its normal installed manual database.
   If an explicitly selected section has no readable page, it tries the default
   lookup once and labels the fallback (using the returned title when available).
-  Omit the section unless known. Both attempts share a five-second time budget
+  Omit the section unless known. The MCP treats malformed section strings as
+  omitted and never passes them to the formatter; direct manual lookup still
+  rejects invalid sections. Both attempts share a five-second time budget
   and the label counts toward the output cap. Missing pages, unavailable
   `man` (including typical Windows setups) and timeouts return errors.
 - No network requests or package installation. It invokes the system formatter,

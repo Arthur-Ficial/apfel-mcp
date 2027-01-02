@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import io
 import json
+import subprocess
 from unittest.mock import patch
+
+import pytest
 
 from apfel_mcp.common.man import HARD_CAP, ManError
 from apfel_mcp.man_server import SERVER_NAME, TOOLS, _handle_tool_call, main
@@ -79,3 +82,50 @@ def test_invalid_find_type_returns_error_without_subprocess():
         result = _handle_tool_call("man_page", {"page": "ls", "find": True})
     assert result.is_error
     read.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "section", ["", "invented-section-long", "--help", "../1", "3;ls", "  ", 0]
+)
+def test_malformed_section_is_omitted_from_default_lookup(section):
+    response = subprocess.CompletedProcess(
+        [], 0, "GREP(1)\n" + "intro\n" * 600 + "\n    -v\n        select non-matching lines\n", ""
+    )
+    with patch("apfel_mcp.common.man.subprocess.run", return_value=response) as run:
+        result = _handle_tool_call(
+            "man_page", {"page": "grep", "section": section, "find": "-v", "max_chars": 200}
+        )
+    assert not result.is_error
+    assert "select non-matching lines" in result.text
+    assert len(result.text) <= 200
+    run.assert_called_once()
+    assert run.call_args.args[0] == ["man", "-P", "cat", "grep"]
+    assert run.call_args.kwargs["shell"] is False
+
+
+@pytest.mark.parametrize("section", ["3p", "n", 3])
+def test_valid_section_is_preserved(section):
+    response = subprocess.CompletedProcess([], 0, "PRINTF(3)\nManual details", "")
+    with patch("apfel_mcp.common.man.subprocess.run", return_value=response) as run:
+        result = _handle_tool_call("man_page", {"page": "printf", "section": section})
+    assert not result.is_error
+    run.assert_called_once()
+    assert run.call_args.args[0] == ["man", "-P", "cat", str(section), "printf"]
+
+
+@pytest.mark.parametrize("section", [True, [], {}])
+def test_non_string_or_integer_section_remains_an_error(section):
+    with patch("apfel_mcp.common.man.subprocess.run") as run:
+        result = _handle_tool_call("man_page", {"page": "grep", "section": section})
+    assert result.is_error
+    run.assert_not_called()
+
+
+def test_invalid_command_like_page_guides_flag_to_find_without_execution():
+    with patch("apfel_mcp.common.man.subprocess.run") as run:
+        result = _handle_tool_call(
+            "man_page", {"page": "tar --strip-components", "section": ""}
+        )
+    assert result.is_error
+    assert "find" in result.text
+    run.assert_not_called()
