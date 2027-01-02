@@ -26,7 +26,7 @@ import os
 import socket
 import ssl
 from dataclasses import dataclass
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin, urlparse, urlsplit, urlunsplit
 
 import httpx
 from bs4 import BeautifulSoup
@@ -57,6 +57,30 @@ _REDIRECT_STATUSES: frozenset[int] = frozenset({301, 302, 303, 307, 308})
 _BLOCKED_HOSTNAMES: frozenset[str] = frozenset(
     {"localhost", "localhost.localdomain", "ip6-localhost"}
 )
+_NAT64_WELL_KNOWN_PREFIX = ipaddress.ip_network("64:ff9b::/96")
+
+
+def _encode_url_spaces(raw: str) -> str:
+    """Percent-encode ASCII spaces in path/query/fragment without touching authority or controls."""
+    if " " not in raw:
+        return raw
+    if any(ord(c) < 0x20 or ord(c) == 0x7F or c == "\\" for c in raw):
+        return raw
+    try:
+        parts = urlsplit(raw)
+    except ValueError:
+        return raw
+    if " " in parts.scheme or " " in parts.netloc:
+        return raw
+    return urlunsplit(
+        (
+            parts.scheme,
+            parts.netloc,
+            parts.path.replace(" ", "%20"),
+            parts.query.replace(" ", "%20"),
+            parts.fragment.replace(" ", "%20"),
+        )
+    )
 
 
 def _looks_obfuscated_ip(host: str) -> bool:
@@ -78,6 +102,8 @@ def _is_disallowed_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool
     if isinstance(ip, ipaddress.IPv6Address):
         if ip.ipv4_mapped is not None:
             return _is_disallowed_ip(ip.ipv4_mapped)
+        if ip in _NAT64_WELL_KNOWN_PREFIX:
+            return _is_disallowed_ip(ipaddress.IPv4Address(ip.packed[-4:]))
         raw_b = ip.packed
         s0 = int.from_bytes(raw_b[0:2], "big")
         s1 = int.from_bytes(raw_b[2:4], "big")
@@ -152,12 +178,12 @@ def fetch_and_extract(
         FetchError: scheme rejected, SSRF blocklist hit, network error,
             non-HTML content type, oversize response, or empty extraction.
     """
-    _validate_url(url)
+    current_url = _encode_url_spaces(url)
+    _validate_url(current_url)
     effective_cap = min(max_chars, HARD_CAP_CHARS)
 
     # Fetch with manual redirect handling so every redirect hop passes _validate_url().
     # See the _DEFAULT_SSL_CONTEXT docstring above for why we pass an explicit SSLContext.
-    current_url = url
     try:
         with httpx.Client(
             timeout=REQUEST_TIMEOUT_SECONDS,
@@ -169,12 +195,12 @@ def fetch_and_extract(
             for _ in range(_MAX_REDIRECTS + 1):
                 response = client.get(current_url)
                 if response.status_code in _REDIRECT_STATUSES:
-                    location = response.headers.get("location")
+                    location = (response.headers.get("location") or "").strip(" ")
                     if not location:
                         raise FetchError(
                             f"HTTP {response.status_code} redirect missing Location header"
                         )
-                    next_url = urljoin(current_url, location)
+                    next_url = urljoin(current_url, _encode_url_spaces(location))
                     _validate_url(next_url)
                     current_url = next_url
                     continue

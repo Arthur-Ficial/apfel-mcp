@@ -326,6 +326,9 @@ def test_hard_cap_is_6000():
         "::",
         "::ffff:127.0.0.1",
         "64:ff9b::127.0.0.1",
+        "64:ff9b::a9fe:a9fe",
+        "64:ff9b::10.0.0.1",
+        "64:ff9b:1::1",
         "2002:7f00:0001::",
         "2001::1",
         "2001:db8::1",
@@ -402,4 +405,82 @@ def test_redirect_loop_stops_after_max_hops():
         FetchError, match=r"too many redirects"
     ):
         fetch_and_extract("https://example.com/loop")
+
+
+@respx.mock
+def test_nat64_public_embedded_ipv4_is_allowed():
+    """DNS64/NAT64 well-known prefix embedding a public IPv4 (93.184.216.34) is allowed."""
+    import socket
+
+    def _dns64_getaddrinfo(host: str, port, *args, **kwargs):
+        if host == "nat64-public.example.com":
+            return [(socket.AF_INET6, socket.SOCK_STREAM, 0, "", ("64:ff9b::5db8:d822", port or 0))]
+        return _fake_getaddrinfo(host, port, *args, **kwargs)
+
+    respx.get("https://nat64-public.example.com/article").mock(
+        return_value=httpx.Response(200, html=_REAL_HTML, headers={"content-type": "text/html"})
+    )
+    with patch("socket.getaddrinfo", _dns64_getaddrinfo):
+        result = fetch_and_extract("https://nat64-public.example.com/article")
+    assert "Example Article Title" in result.body
+
+
+@respx.mock
+def test_nat64_literal_public_embedded_ipv4_is_allowed():
+    """Literal NAT64 IPv6 embedding a public IPv4 address is allowed."""
+    respx.get("http://[64:ff9b::5db8:d822]/article").mock(
+        return_value=httpx.Response(200, html=_REAL_HTML, headers={"content-type": "text/html"})
+    )
+    with patch("socket.getaddrinfo", _fake_getaddrinfo):
+        result = fetch_and_extract("http://[64:ff9b::5db8:d822]/article")
+    assert "Example Article Title" in result.body
+
+
+@respx.mock
+def test_redirect_with_literal_spaces_is_percent_encoded():
+    """A sloppy redirect Location containing literal spaces is percent-encoded in path/query."""
+    respx.get("https://example.com/old").mock(
+        return_value=httpx.Response(302, headers={"location": " /my article?q=a b "})
+    )
+    respx.get("https://example.com/my%20article?q=a%20b").mock(
+        return_value=httpx.Response(200, html=_REAL_HTML, headers={"content-type": "text/html"})
+    )
+    with patch("socket.getaddrinfo", _fake_getaddrinfo):
+        result = fetch_and_extract("https://example.com/old")
+    assert "Example Article Title" in result.body
+    assert result.final_url == "https://example.com/my%20article?q=a%20b"
+
+
+@respx.mock
+def test_initial_url_with_literal_space_in_path_is_percent_encoded():
+    """An initial URL with a literal space in its path is percent-encoded before fetching."""
+    respx.get("https://example.com/my%20article").mock(
+        return_value=httpx.Response(200, html=_REAL_HTML, headers={"content-type": "text/html"})
+    )
+    with patch("socket.getaddrinfo", _fake_getaddrinfo):
+        result = fetch_and_extract("https://example.com/my article")
+    assert "Example Article Title" in result.body
+    assert result.final_url == "https://example.com/my%20article"
+
+
+def test_space_in_url_authority_is_still_rejected():
+    """Spaces inside authority/netloc remain rejected even with path space encoding."""
+    with patch("socket.getaddrinfo", _fake_getaddrinfo), pytest.raises(FetchError):
+        fetch_and_extract("http://example.com 127.0.0.1/")
+
+
+@respx.mock
+def test_redirect_with_control_chars_or_blank_location_is_rejected():
+    """Control characters and space-only Location headers still fail closed."""
+    respx.get("https://example.com/ctrl").mock(
+        return_value=httpx.Response(302, headers={"location": "https://example.com/a\nb"})
+    )
+    respx.get("https://example.com/blank").mock(
+        return_value=httpx.Response(302, headers={"location": "   "})
+    )
+    with patch("socket.getaddrinfo", _fake_getaddrinfo):
+        with pytest.raises(FetchError):
+            fetch_and_extract("https://example.com/ctrl")
+        with pytest.raises(FetchError, match=r"missing Location"):
+            fetch_and_extract("https://example.com/blank")
 
