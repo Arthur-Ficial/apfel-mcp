@@ -312,3 +312,175 @@ def test_default_max_chars_is_4000():
 def test_hard_cap_is_6000():
     """Regression check for the constant used throughout the plan."""
     assert HARD_CAP_CHARS == 6000
+
+
+# --- Extended SSRF allowlist & redirect-hop tests ---
+
+
+@pytest.mark.parametrize(
+    "blocked_host",
+    [
+        "0.0.0.0",
+        "100.64.0.1",
+        "198.18.0.1",
+        "::",
+        "::ffff:127.0.0.1",
+        "64:ff9b::127.0.0.1",
+        "64:ff9b::a9fe:a9fe",
+        "64:ff9b::10.0.0.1",
+        "64:ff9b:1::1",
+        "2002:7f00:0001::",
+        "2001::1",
+        "2001:db8::1",
+        "0177.0.0.1",
+        "2130706433",
+        "sub.localhost",
+        "metadata.internal",
+    ],
+)
+def test_extended_non_public_and_obfuscated_hosts_are_blocked(blocked_host):
+    """Non-public IPv4, non-2000::/3 / translated IPv6, and obfuscated IPv4 must be blocked."""
+    url = f"http://[{blocked_host}]/" if ":" in blocked_host else f"http://{blocked_host}/"
+    with patch("socket.getaddrinfo", _fake_getaddrinfo), pytest.raises(
+        FetchError, match=r"private network|localhost"
+    ):
+        fetch_and_extract(url)
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "http://user@example.com/",
+        "http://example.com\\@127.0.0.1/",
+        "http://example.com/a\nb",
+        "http://[fe80::1%25eth0]/",
+    ],
+)
+def test_ambiguous_userinfo_backslash_and_zone_urls_are_rejected(bad_url):
+    """Ambiguous URL authority/control characters are rejected before fetching."""
+    with patch("socket.getaddrinfo", _fake_getaddrinfo), pytest.raises(FetchError):
+        fetch_and_extract(bad_url)
+
+
+@respx.mock
+def test_redirect_to_private_ip_is_blocked():
+    """A 302 redirect from a public host to link-local metadata must be blocked."""
+    respx.get("https://example.com/redir-ssrf").mock(
+        return_value=httpx.Response(302, headers={"location": "http://169.254.169.254/latest/"})
+    )
+    meta_route = respx.get("http://169.254.169.254/latest/").mock(
+        return_value=httpx.Response(200, text="secret")
+    )
+    with patch("socket.getaddrinfo", _fake_getaddrinfo), pytest.raises(
+        FetchError, match=r"private network"
+    ):
+        fetch_and_extract("https://example.com/redir-ssrf")
+    assert meta_route.call_count == 0
+
+
+@respx.mock
+def test_redirect_to_public_url_succeeds():
+    """A legitimate relative redirect on a public host still succeeds."""
+    respx.get("https://example.com/old").mock(
+        return_value=httpx.Response(302, headers={"location": "/article"})
+    )
+    respx.get("https://example.com/article").mock(
+        return_value=httpx.Response(
+            200, html=_REAL_HTML, headers={"content-type": "text/html"}
+        )
+    )
+    with patch("socket.getaddrinfo", _fake_getaddrinfo):
+        result = fetch_and_extract("https://example.com/old")
+    assert "Example Article Title" in result.body
+    assert result.final_url == "https://example.com/article"
+
+
+@respx.mock
+def test_redirect_loop_stops_after_max_hops():
+    """A redirect loop must fail closed with FetchError."""
+    respx.get("https://example.com/loop").mock(
+        return_value=httpx.Response(302, headers={"location": "/loop"})
+    )
+    with patch("socket.getaddrinfo", _fake_getaddrinfo), pytest.raises(
+        FetchError, match=r"too many redirects"
+    ):
+        fetch_and_extract("https://example.com/loop")
+
+
+@respx.mock
+def test_nat64_public_embedded_ipv4_is_allowed():
+    """DNS64/NAT64 well-known prefix embedding a public IPv4 (93.184.216.34) is allowed."""
+    import socket
+
+    def _dns64_getaddrinfo(host: str, port, *args, **kwargs):
+        if host == "nat64-public.example.com":
+            return [(socket.AF_INET6, socket.SOCK_STREAM, 0, "", ("64:ff9b::5db8:d822", port or 0))]
+        return _fake_getaddrinfo(host, port, *args, **kwargs)
+
+    respx.get("https://nat64-public.example.com/article").mock(
+        return_value=httpx.Response(200, html=_REAL_HTML, headers={"content-type": "text/html"})
+    )
+    with patch("socket.getaddrinfo", _dns64_getaddrinfo):
+        result = fetch_and_extract("https://nat64-public.example.com/article")
+    assert "Example Article Title" in result.body
+
+
+@respx.mock
+def test_nat64_literal_public_embedded_ipv4_is_allowed():
+    """Literal NAT64 IPv6 embedding a public IPv4 address is allowed."""
+    respx.get("http://[64:ff9b::5db8:d822]/article").mock(
+        return_value=httpx.Response(200, html=_REAL_HTML, headers={"content-type": "text/html"})
+    )
+    with patch("socket.getaddrinfo", _fake_getaddrinfo):
+        result = fetch_and_extract("http://[64:ff9b::5db8:d822]/article")
+    assert "Example Article Title" in result.body
+
+
+@respx.mock
+def test_redirect_with_literal_spaces_is_percent_encoded():
+    """A sloppy redirect Location containing literal spaces is percent-encoded in path/query."""
+    respx.get("https://example.com/old").mock(
+        return_value=httpx.Response(302, headers={"location": " /my article?q=a b "})
+    )
+    respx.get("https://example.com/my%20article?q=a%20b").mock(
+        return_value=httpx.Response(200, html=_REAL_HTML, headers={"content-type": "text/html"})
+    )
+    with patch("socket.getaddrinfo", _fake_getaddrinfo):
+        result = fetch_and_extract("https://example.com/old")
+    assert "Example Article Title" in result.body
+    assert result.final_url == "https://example.com/my%20article?q=a%20b"
+
+
+@respx.mock
+def test_initial_url_with_literal_space_in_path_is_percent_encoded():
+    """An initial URL with a literal space in its path is percent-encoded before fetching."""
+    respx.get("https://example.com/my%20article").mock(
+        return_value=httpx.Response(200, html=_REAL_HTML, headers={"content-type": "text/html"})
+    )
+    with patch("socket.getaddrinfo", _fake_getaddrinfo):
+        result = fetch_and_extract("https://example.com/my article")
+    assert "Example Article Title" in result.body
+    assert result.final_url == "https://example.com/my%20article"
+
+
+def test_space_in_url_authority_is_still_rejected():
+    """Spaces inside authority/netloc remain rejected even with path space encoding."""
+    with patch("socket.getaddrinfo", _fake_getaddrinfo), pytest.raises(FetchError):
+        fetch_and_extract("http://example.com 127.0.0.1/")
+
+
+@respx.mock
+def test_redirect_with_control_chars_or_blank_location_is_rejected():
+    """Control characters and space-only Location headers still fail closed."""
+    respx.get("https://example.com/ctrl").mock(
+        return_value=httpx.Response(302, headers={"location": "https://example.com/a\nb"})
+    )
+    respx.get("https://example.com/blank").mock(
+        return_value=httpx.Response(302, headers={"location": "   "})
+    )
+    with patch("socket.getaddrinfo", _fake_getaddrinfo):
+        with pytest.raises(FetchError):
+            fetch_and_extract("https://example.com/ctrl")
+        with pytest.raises(FetchError, match=r"missing Location"):
+            fetch_and_extract("https://example.com/blank")
+
