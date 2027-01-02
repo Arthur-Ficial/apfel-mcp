@@ -259,3 +259,33 @@ def test_cache_expires_after_ttl(monkeypatch):
 def test_cache_ttl_constant_is_60_seconds():
     """Regression check for the documented TTL."""
     assert CACHE_TTL_SECONDS == 60
+
+
+def test_new_search_reclaims_expired_unrelated_queries(monkeypatch):
+    from apfel_mcp.common.search import _CACHE
+
+    now = 100.0
+    monkeypatch.setattr(time, "monotonic", lambda: now)
+    with patch("apfel_mcp.common.search._ddgs_text", return_value=_mk_results(1)):
+        search("old", 1)
+        now += 10
+        search("fresh", 1)
+        now += CACHE_TTL_SECONDS - 5
+        search("new", 1)
+        assert set(_CACHE) == {("fresh", 1), ("new", 1)}
+        assert search("fresh", 1).from_cache
+
+
+def test_cache_capacity_evicts_oldest_without_extending_ttl(monkeypatch):
+    from apfel_mcp.common import search as module
+
+    monkeypatch.setattr(module, "CACHE_MAX_ENTRIES", 2)
+    with patch("apfel_mcp.common.search._ddgs_text", return_value=_mk_results(1)):
+        search("first")
+        search("second")
+        assert search("first").from_cache
+        search("third")
+        assert search("second").from_cache
+        assert search("third").from_cache
+        assert not search("first").from_cache
+        assert len(module._CACHE) == 2

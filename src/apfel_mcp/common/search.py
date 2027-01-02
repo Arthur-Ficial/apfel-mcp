@@ -24,7 +24,7 @@ On top of the raw scrape this module adds:
 5. Bot-challenge detection: if the response HTML mentions "challenge"
    or doesn't contain result rows, we raise a friendly error.
 
-The cache is process-local (plain module-level dict). Lives for the
+The cache holds up to 128 entries in insertion order for the
 lifetime of the MCP subprocess. No persistence.
 """
 
@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import ssl
 import time
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
@@ -47,6 +48,7 @@ _DEFAULT_SSL_CONTEXT = ssl.create_default_context()
 
 HARD_CAP_CHARS: int = 2000
 CACHE_TTL_SECONDS: int = 60
+CACHE_MAX_ENTRIES: int = 128
 DEFAULT_MAX_RESULTS: int = 5
 MIN_MAX_RESULTS: int = 1
 MAX_MAX_RESULTS: int = 10
@@ -87,7 +89,7 @@ class SearchResult:
 # --- Cache ---
 
 # Module-level cache: { (query_normalized, max_results): (inserted_at, SearchResult) }
-_CACHE: dict[tuple[str, int], tuple[float, SearchResult]] = {}
+_CACHE: OrderedDict[tuple[str, int], tuple[float, SearchResult]] = OrderedDict()
 
 
 def _clear_cache() -> None:
@@ -107,7 +109,15 @@ def _cache_get(key: tuple[str, int]) -> SearchResult | None:
 
 
 def _cache_set(key: tuple[str, int], response: SearchResult) -> None:
-    _CACHE[key] = (time.monotonic(), response)
+    now = time.monotonic()
+    # Insertion order is also expiry order. Hits never renew the TTL.
+    _CACHE.pop(key, None)
+    while _CACHE:
+        oldest, _ = next(iter(_CACHE.values()))
+        if now - oldest <= CACHE_TTL_SECONDS and len(_CACHE) < CACHE_MAX_ENTRIES:
+            break
+        _CACHE.popitem(last=False)
+    _CACHE[key] = (now, response)
 
 
 # --- DDG HTML scraper ---
