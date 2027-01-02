@@ -4,13 +4,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>apfel-mcp: give apfel the web and your files</title>
-  <meta name="description" content="Four small MCP tools that let apfel (Apple's on-device LLM) read a web page, search the web, and read local files. 45 real, unedited example runs. brew install Arthur-Ficial/tap/apfel-mcp.">
+  <meta name="description" content="Five small MCP tools that let apfel (Apple's on-device LLM) read a web page, search the web, read local files and look up installed manual pages. 45 real, unedited example runs. brew install Arthur-Ficial/tap/apfel-mcp.">
   <link rel="canonical" href="https://apfel-mcp.franzai.com/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="apfel-mcp">
   <meta property="og:url" content="https://apfel-mcp.franzai.com/">
   <meta property="og:title" content="apfel-mcp: give apfel the web and your files">
-  <meta property="og:description" content="Four small MCP tools for apfel: read a web page, search the web, search+read in one call, read a local file. 45 real example runs on this page.">
+  <meta property="og:description" content="Five small MCP tools for apfel: read a web page, search the web, search+read in one call, read a local file, look up a manual page. 45 real example runs on this page.">
   <meta property="og:image" content="https://apfel-mcp.franzai.com/img/icon.png">
   <meta name="twitter:card" content="summary">
   <meta name="theme-color" content="#0066cc">
@@ -115,7 +115,7 @@
     <div class="hero"><div class="wrap">
       <div class="eyebrow">web + files for apfel</div>
       <h1>Give apfel the web and your files.</h1>
-      <p class="lead"><a href="https://github.com/Arthur-Ficial/apfel">apfel</a> runs Apple's model on-device, so on its own it <strong>can't reach the internet or read your files</strong>. These four tools do exactly that - and trim every result to fit apfel's <strong>4096-token</strong> window.</p>
+      <p class="lead"><a href="https://github.com/Arthur-Ficial/apfel">apfel</a> runs Apple's model on-device, so on its own it <strong>can't reach the internet or read your files</strong>. These five tools add web access and bounded local lookups - and trim every result to fit apfel's <strong>4096-token</strong> window.</p>
       <div class="toolgrid" id="toolgrid"></div>
       <div class="install-line"><span class="g">brew install</span> Arthur-Ficial/tap/apfel-mcp</div>
       <div class="cta">
@@ -138,7 +138,7 @@
       <h2>Install, attach, ask.</h2>
       <p class="slead">You need <a href="https://github.com/Arthur-Ficial/apfel">apfel</a> first (<code>brew install Arthur-Ficial/tap/apfel</code>, macOS 26 + Apple Intelligence).</p>
       <div class="steps">
-        <div class="step"><div class="num">1</div><div><h3>Install</h3><p>Four commands land on your PATH.</p><pre><span class="g">brew install</span> Arthur-Ficial/tap/apfel-mcp</pre></div></div>
+        <div class="step"><div class="num">1</div><div><h3>Install</h3><p>Five commands land on your PATH.</p><pre><span class="g">brew install</span> Arthur-Ficial/tap/apfel-mcp</pre></div></div>
         <div class="step"><div class="num">2</div><div><h3>Attach a tool with <code>--mcp</code></h3><p>apfel runs it as a subprocess and discovers what it offers.</p><pre><span class="g">apfel</span> --mcp $(which apfel-mcp-search-and-fetch) \
       <span class="g">"What is the Model Context Protocol?"</span></pre></div></div>
         <div class="step"><div class="num">3</div><div><h3>Ask</h3><p>The on-device model calls the tool, reads the trimmed result, and answers. For long <code>--chat</code> sessions add <code>--context-strategy sliding-window --context-max-turns 4</code>.</p></div></div>
@@ -164,12 +164,13 @@
   </div></footer>
 
   <script>
-    // one source of truth for the four tools (hero grid)
+    // one source of truth for the five tools (hero grid)
     const TOOLS = [
       {bin:"apfel-mcp-search-and-fetch", give:"a question", desc:"Searches the web and reads the top pages in one call. The best default.", c:"var(--t-search)"},
       {bin:"apfel-mcp-url-fetch", give:"a URL", desc:"Reads one web page - article text only, ads and nav stripped.", c:"var(--t-fetch)"},
       {bin:"apfel-mcp-ddg-search", give:"a search query", desc:"Raw DuckDuckGo results. Experimental (no official API).", c:"var(--t-search)"},
-      {bin:"apfel-mcp-fs", give:"a file path", desc:"Reads a local text file. Read-only, path-allowlisted.", c:"var(--t-fs)"}
+      {bin:"apfel-mcp-fs", give:"a file path", desc:"Reads a local text file. Read-only, path-allowlisted.", c:"var(--t-fs)"},
+      {bin:"apfel-mcp-man", give:"a manual page name, optional search term", desc:"Reads a bounded excerpt or matching passages from an installed local man page.", c:"var(--t-fs)"}
     ];
     document.getElementById("toolgrid").innerHTML = TOOLS.map(t=>`
       <div class="tg" style="--tc:${t.c}">
